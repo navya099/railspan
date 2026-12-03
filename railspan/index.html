@@ -228,6 +228,11 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <label>대안 이름<input id="alternativeName" required maxlength="60"></label>
 <button id="addAlternative" disabled>마지막 생성 모델 저장</button>
 </form>
+<div class="toolbar">
+<button id="backupAlternatives" type="button" disabled>대안 전체 백업</button>
+<button id="restoreAlternatives" type="button">대안 백업 가져오기</button>
+<input id="alternativesFile" type="file" accept=".json,application/json" hidden>
+</div>
 <p class="muted" id="alternativeStatus" role="status"></p>
 <div class="scroll"><table>
 <thead><tr><th>대안</th><th>교량 형식</th><th>경간 구성 (m)</th><th>총연장 (m)</th><th>지장물</th><th>판정*</th><th>후보*</th><th>외부 검토</th><th>작업</th></tr></thead>
@@ -334,15 +339,21 @@ function config(){
   return data;
 }
 function report(error){ el('error').textContent = error.message; }
+async function requestModel(payload){
+  const response = await fetch('/generate', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:payload,
+  });
+  const model = await response.json();
+  if(!response.ok) throw new Error(model.error);
+  return model;
+}
 async function generate(data){
   const id = ++request;
   el('error').textContent = '';
   try {
     const payload = JSON.stringify(data);
-    const response = await fetch('/generate', {method:'POST',headers:{'Content-Type':'application/json'},body:payload});
-    const model = await response.json();
+    const model = await requestModel(payload);
     if(id !== request) return;
-    if(!response.ok) throw new Error(model.error);
     result = model;
     generatedProject = payload;
     el('addAlternative').disabled = false;
@@ -482,6 +493,7 @@ function alternativeAction(work){
   }
 }
 function renderAlternatives(entries){
+  el('backupAlternatives').disabled = !entries.length;
   const rows = el('alternativeRows');
   rows.replaceChildren();
   if(!entries.length){
@@ -513,12 +525,24 @@ function renderAlternatives(entries){
     remove.setAttribute('aria-label', name + ' 삭제');
     remove.onclick = () => alternativeAction(() => {
       const remaining = readAlternatives().filter(saved => saved.name !== name);
-      localStorage.setItem(alternativeStorageKey, JSON.stringify(remaining));
-      renderAlternatives(remaining);
+      saveAlternatives(remaining);
       el('alternativeStatus').textContent = name + ' 대안을 삭제했습니다.';
     });
     actions.append(open,remove);
   }
+}
+function summarizeAlternative(model){
+  const candidates = model.findings.filter(hit => hit.approximate).length;
+  return {
+    kind:model.kind, length:model.length, candidates,
+    spans:model.stations.slice(1).map((station,index) => station-model.stations[index]),
+    findings:model.findings.length-candidates,
+    obstacles:model.objects.filter(object => object.role === 'obstacle').length,
+  };
+}
+function saveAlternatives(entries){
+  localStorage.setItem(alternativeStorageKey, JSON.stringify(entries));
+  renderAlternatives(entries);
 }
 el('alternativeForm').onsubmit = event => {
   event.preventDefault();
@@ -529,18 +553,64 @@ el('alternativeForm').onsubmit = event => {
     const entries = readAlternatives();
     if(entries.some(entry => entry.name === name)) throw new Error('이미 사용 중인 대안 이름입니다.');
     const project = {...JSON.parse(generatedProject), project_version:projectVersion};
-    const candidates = result.findings.filter(hit => hit.approximate).length;
-    entries.push({name,project,summary:{
-      kind:result.kind, length:result.length, candidates,
-      spans:result.stations.slice(1).map((station,index) => station-result.stations[index]),
-      findings:result.findings.length-candidates,
-      obstacles:result.objects.filter(object => object.role === 'obstacle').length,
-    }});
-    localStorage.setItem(alternativeStorageKey, JSON.stringify(entries));
-    renderAlternatives(entries);
+    entries.push({name,project,summary:summarizeAlternative(result)});
+    saveAlternatives(entries);
     el('alternativeName').value = '';
     el('alternativeStatus').textContent = name + ' 대안을 저장했습니다.';
   });
+};
+el('backupAlternatives').onclick = () => alternativeAction(() => {
+  const alternatives = readAlternatives().map(({name,project}) => ({name,project}));
+  const backup = {format:'railspan-alternatives', version:1, alternatives};
+  download('railspan-alternatives.json','application/json',JSON.stringify(backup,null,2));
+});
+el('restoreAlternatives').onclick = () => el('alternativesFile').click();
+el('alternativesFile').onchange = async event => {
+  const file = event.target.files[0];
+  if(!file) return;
+  const button = el('restoreAlternatives'), status = el('alternativeStatus');
+  button.disabled = true;
+  status.textContent = '대안 백업을 확인하는 중입니다.';
+  try{
+    const backup = JSON.parse(await file.text());
+    if(backup?.format !== 'railspan-alternatives' || backup.version !== 1
+        || !Array.isArray(backup.alternatives) || !backup.alternatives.length){
+      throw new Error('Railspan 대안 백업 JSON을 선택하세요.');
+    }
+    const imported = [];
+    for(const [index,entry] of backup.alternatives.entries()){
+      const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+      const project = entry?.project;
+      if(!name || name.length > 60 || project?.project_version !== projectVersion){
+        throw new Error('대안 ' + (index+1) + '번의 이름이나 프로젝트 버전을 확인하세요.');
+      }
+      let model;
+      try {
+        model = await requestModel(JSON.stringify(project));
+      } catch(error) {
+        throw new Error(name + ' · ' + error.message);
+      }
+      imported.push({name,project,summary:summarizeAlternative(model)});
+    }
+    const entries = readAlternatives();
+    const names = new Set(entries.map(entry => entry.name));
+    for(const entry of imported){
+      const original = entry.name;
+      for(let index=2; names.has(entry.name); index++){
+        const suffix = ' (' + index + ')';
+        entry.name = original.slice(0,60-suffix.length) + suffix;
+      }
+      names.add(entry.name);
+      entries.push(entry);
+    }
+    saveAlternatives(entries);
+    status.textContent = '대안 ' + imported.length + '개를 가져왔습니다.';
+  } catch(error) {
+    status.textContent = error.message;
+  } finally {
+    event.target.value = '';
+    button.disabled = false;
+  }
 };
 window.addEventListener('storage', event => {
   if(event.key === alternativeStorageKey || event.key === null){
