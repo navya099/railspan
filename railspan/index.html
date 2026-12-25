@@ -229,6 +229,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <button id="addAlternative" disabled>마지막 생성 모델 저장</button>
 </form>
 <div class="toolbar">
+<button id="alternativesCsv" type="button" disabled>대안 비교 CSV</button>
 <button id="backupAlternatives" type="button" disabled>대안 전체 백업</button>
 <button id="restoreAlternatives" type="button">대안 백업 가져오기</button>
 <input id="alternativesFile" type="file" accept=".json,application/json" hidden>
@@ -492,7 +493,14 @@ function alternativeAction(work){
     el('alternativeStatus').textContent = error.message;
   }
 }
+function alternativeValues({name,summary}){
+  const metres = value => Number(value.toFixed(3));
+  return [name,summary.kind,summary.spans.map(metres).join(' + '),
+    metres(summary.length),summary.obstacles,summary.findings,summary.candidates,
+    summary.obstacles ? '지장물 입력됨' : '판정 불가'];
+}
 function renderAlternatives(entries){
+  el('alternativesCsv').disabled = !entries.length;
   el('backupAlternatives').disabled = !entries.length;
   const rows = el('alternativeRows');
   rows.replaceChildren();
@@ -504,11 +512,8 @@ function renderAlternatives(entries){
   }
   for(const entry of entries){
     const row = rows.insertRow();
-    const {name,project,summary} = entry;
-    const metres = value => Number(value.toFixed(3));
-    for(const value of [name,summary.kind,summary.spans.map(metres).join(' + '),
-      metres(summary.length),summary.obstacles,summary.findings,summary.candidates,
-      summary.obstacles ? '지장물 입력됨' : '판정 불가']){
+    const {name,project} = entry;
+    for(const value of alternativeValues(entry)){
       row.insertCell().textContent = value;
     }
     const actions = row.insertCell();
@@ -559,6 +564,14 @@ el('alternativeForm').onsubmit = event => {
     el('alternativeStatus').textContent = name + ' 대안을 저장했습니다.';
   });
 };
+el('alternativesCsv').onclick = () => alternativeAction(() => {
+  const entries = readAlternatives();
+  if(!entries.length) return;
+  downloadCsv('railspan-alternative-comparison.csv', [
+    ['대안','교량 형식','경간 구성 (m)','총연장 (m)','지장물 수','판정 건수','후보 건수','외부 검토'],
+    ...entries.map(alternativeValues),
+  ]);
+});
 el('backupAlternatives').onclick = () => alternativeAction(() => {
   const alternatives = readAlternatives().map(({name,project}) => ({name,project}));
   const backup = {format:'railspan-alternatives', version:1, alternatives};
