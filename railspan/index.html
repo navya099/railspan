@@ -199,7 +199,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <canvas id="view" aria-label="3D 개념 모델"></canvas>
 </section>
 <section class="results">
-<div class="toolbar"><h2 id="findings">간섭 및 이격 결과</h2><button id="csv" disabled>CSV 내보내기</button><button id="model" disabled>모델 JSON 내보내기</button><button id="ifc" disabled>IFC 내보내기</button><button id="dxf" disabled>배치도 DXF</button></div>
+<div class="toolbar"><h2 id="findings">간섭 및 이격 결과</h2><button id="csv" disabled>CSV 내보내기</button><button id="model" disabled>모델 JSON 내보내기</button><button id="ifc" disabled>IFC 내보내기</button><button id="dxf" disabled>배치도 DXF</button><button id="profile-dxf" disabled>종단도 DXF</button></div>
 <label>검토 대상 유형
 <select id="targetCategory" disabled><option value="">전체</option></select>
 </label>
@@ -358,7 +358,7 @@ async function generate(data){
     result = model;
     generatedProject = payload;
     el('addAlternative').disabled = false;
-    for(const format of ['ifc','dxf']) el(format).disabled = activeExports.has(format);
+    for(const format of ['ifc','dxf','profile-dxf']) el(format).disabled = activeExports.has(format);
     selected = [];
     focus = undefined;
     const radius = model.alignment.curve_radius;
@@ -730,6 +730,7 @@ async function exportDrawing(format, filename, mime){
 }
 el('ifc').onclick = () => exportDrawing('ifc','railspan-model.ifc','application/x-step');
 el('dxf').onclick = () => exportDrawing('dxf','railspan-bridge-plan.dxf','application/dxf');
+el('profile-dxf').onclick = () => exportDrawing('profile-dxf','railspan-bridge-profile.dxf','application/dxf');
 el('csv').onclick = () => {
   const rows = [['측점 (m)','판정','부재','대상 유형','검토 대상','이격 방식','거리 (m)','요구 (m)'],
     ...result.findings.map(hit => [hit.station, hit.status, result.objects[hit.part-1].name,

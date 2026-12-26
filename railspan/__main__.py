@@ -4,7 +4,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .dxf_export import export_plan
+from .dxf_export import export_plan, export_profile
 from .engine import EXAMPLE, generate
 from .ifc_export import export_ifc
 from .obstacle_csv import example_csv, read_obstacles
@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         importer = CSV_IMPORTS.get(self.path)
-        if importer is None and self.path not in ("/generate", "/export/ifc", "/export/dxf"):
+        if importer is None and self.path not in ("/generate", "/export/ifc", "/export/dxf", "/export/profile-dxf"):
             self.send_error(404)
             return
         expected = "text/csv" if importer else "application/json"
@@ -61,7 +61,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 200_000:
                 raise ValueError("프로젝트 데이터 크기를 확인하세요.")
             payload = self.rfile.read(size)
-            result = importer(payload) if importer else generate(json.loads(payload))
+            result = importer(payload) if importer else generate(
+                json.loads(payload), longitudinal=self.path == "/export/profile-dxf")
         except (TypeError, ValueError) as error:
             self.json_reply(400, {"error": str(error)})
             return
@@ -75,13 +76,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(400, {"error": str(error)})
                 return
             self.reply(200, content, "application/x-step")
-        elif self.path == "/export/dxf":
+        elif self.path in ("/export/dxf", "/export/profile-dxf"):
             try:
                 import ezdxf
             except ImportError:
                 self.json_reply(503, {"error": "DXF 내보내기 전에 python -m pip install -r railspan/requirements-dxf.txt 를 실행하세요."})
                 return
-            self.reply(200, export_plan(result, ezdxf), "application/dxf")
+            writer = export_plan if self.path == "/export/dxf" else export_profile
+            self.reply(200, writer(result, ezdxf), "application/dxf")
         else:
             self.json_reply(200, result)
 

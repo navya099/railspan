@@ -257,7 +257,7 @@ def bridge_stations(config):
     return stations
 
 
-def generate(config):
+def generate(config, *, longitudinal=False):
     if not isinstance(config, dict):
         raise ValueError("프로젝트는 JSON 객체여야 합니다.")
     kind = config.get("kind")
@@ -520,6 +520,10 @@ def generate(config):
         objects[-1].update(category=obstacle["category"],
                            required_clearance=obstacle.get("clearance", clearance),
                            clearance_mode=obstacle.get("clearance_mode", "spatial"))
+
+    if longitudinal:
+        from .longitudinal import build_profile
+        return build_profile(objects, alignment, terrain, support_plan, tower_ids)
 
     cells_by_id = {}
     if curved or profile or alignment.rotated or alignment.translated:

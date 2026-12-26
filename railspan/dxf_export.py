@@ -47,6 +47,25 @@ def export_plan(model, ezdxf):
         name = " ".join(item["name"].splitlines())
         plan.add_text(name, dxfattribs={"layer": "OBSTACLES", "height": 1.0,
                                        "insert": (item["min"][0], item["max"][1])})
+    return serialize(doc)
+
+
+def serialize(doc):
     output = StringIO()
     doc.write(output)
     return output.getvalue().encode("utf-8")
+
+
+def export_profile(profile, ezdxf):
+    lines, labels = profile
+    doc = ezdxf.new("R2010", units=6)
+    colors = {"GROUND": 3, "DECK": 7, "GIRDER": 2, "SPECIAL": 6, "PIER": 1,
+              "FOUNDATION": 1, "BEARING": 5, "STATIONS": 7, "OBSTACLES": 4}
+    for name, color in colors.items():
+        doc.layers.new(name, dxfattribs={"color": color})
+    space = doc.modelspace()
+    for layer, points, closed in lines:
+        space.add_lwpolyline(points, close=closed, dxfattribs={"layer": layer})
+    for layer, position, label in labels:
+        space.add_text(label, dxfattribs={"layer": layer, "height": .6, "insert": position})
+    return serialize(doc)
