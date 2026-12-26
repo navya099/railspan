@@ -199,10 +199,20 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <canvas id="view" aria-label="3D 개념 모델"></canvas>
 </section>
 <section class="results">
-<div class="toolbar"><h2 id="findings">간섭 및 이격 결과</h2><button id="csv" disabled>CSV 내보내기</button><button id="model" disabled>모델 JSON 내보내기</button><button id="ifc" disabled>IFC 내보내기</button><button id="dxf" disabled>배치도 DXF</button><button id="profile-dxf" disabled>종단도 DXF</button></div>
-<div class="toolbar"><label>횡단 측점 (m) <input id="sectionStation" type="number" step="any" list="sectionStops" required disabled></label>
+<h2>횡단면 검토</h2>
+<input type="range" id="sectionSlider" aria-label="횡단 측점 이동" list="sectionStops" step="any" disabled style="width:100%;padding:0">
+<div class="toolbar" style="align-items:center"><label>횡단 측점 (m) <input id="sectionStation" type="number" step="any" list="sectionStops" required disabled></label>
 <datalist id="sectionStops"></datalist><button id="section-dxf" disabled>횡단면 DXF</button>
 <span id="sectionRange" class="muted"></span></div>
+<strong id="sectionInfo" role="status"></strong>
+<svg id="sectionView" role="img" aria-label="측점 횡단면" style="display:block;width:100%;height:clamp(280px,42vh,480px);background:#f5f8fc;margin:10px 0"></svg>
+<div class="toolbar"><span style="color:#405971">■ 교량</span><span style="color:#1461ce">□ 차량한계</span>
+<span style="color:#8239bb">┄ 건축한계</span><span style="color:#008778">■ 부속품</span>
+<span style="color:#a96817">■ 특수부재</span><span style="color:#ce4920">■ 지장물</span>
+<span style="color:#526933">━ 지반고</span></div>
+</section>
+<section class="results">
+<div class="toolbar"><h2 id="findings">간섭 및 이격 결과</h2><button id="csv" disabled>CSV 내보내기</button><button id="model" disabled>모델 JSON 내보내기</button><button id="ifc" disabled>IFC 내보내기</button><button id="dxf" disabled>배치도 DXF</button><button id="profile-dxf" disabled>종단도 DXF</button></div>
 <label>검토 대상 유형
 <select id="targetCategory" disabled><option value="">전체</option></select>
 </label>
@@ -367,6 +377,10 @@ async function generate(data){
     field.value = stops[0];
     el('sectionRange').textContent = field.min+' ~ '+field.max+' m · 측점 증가 방향';
     el('sectionStops').replaceChildren(...stops.map(s => new Option(String(s),String(s))));
+    slider.min = field.min;
+    slider.max = field.max;
+    slider.disabled = false;
+    updateSection();
     el('addAlternative').disabled = false;
     for(const format of ['ifc','dxf','profile-dxf','section-dxf']) el(format).disabled = activeExports.has(format);
     selected = [];
@@ -740,6 +754,71 @@ async function exportDrawing(format, filename, mime, body=generatedProject){
 }
 el('ifc').onclick = () => exportDrawing('ifc','railspan-model.ifc','application/x-step');
 el('dxf').onclick = () => exportDrawing('dxf','railspan-bridge-plan.dxf','application/dxf');
+const slider = el('sectionSlider'), stationField = el('sectionStation');
+const sectionColors = {GROUND:'#698445', VEHICLE:'#1461ce', STRUCTURE:'#8239bb',
+  OBSTACLES:'#ce4920', ACCESSORY:'#008778', SPECIAL:'#a96817', BEARING:'#183451'};
+function drawSection({lines,labels}){
+  const svg = el('sectionView');
+  const points = lines.flatMap(line => line[1]);
+  const half = Math.max(...points.map(p=>Math.abs(p[0]))) * 1.08;
+  const elevations = points.map(p=>p[1]);
+  const top = Math.max(...elevations), bottom = Math.min(...elevations);
+  const margin = (top-bottom)*.06;
+  svg.setAttribute('viewBox',[-half,-top-margin,2*half,top-bottom+2*margin].join(' '));
+  const shapes = lines.map(([layer,vertices,closed])=>{
+    const shape = document.createElementNS(svg.namespaceURI,closed?'polygon':'polyline');
+    shape.dataset.layer = layer;
+    shape.setAttribute('points',vertices.map(([x,z])=>x+','+(-z)).join(' '));
+    const color = sectionColors[layer] || '#405971';
+    shape.setAttribute('stroke',color);
+    shape.setAttribute('fill',closed?color:'none');
+    shape.setAttribute('fill-opacity',sectionColors[layer]?'.13':'.4');
+    shape.setAttribute('vector-effect','non-scaling-stroke');
+    shape.setAttribute('stroke-width',sectionColors[layer]?2:1);
+    if(layer==='STRUCTURE') shape.setAttribute('stroke-dasharray','6 3');
+    return shape;
+  });
+  svg.replaceChildren(...shapes);
+  el('sectionInfo').textContent = labels.map(label=>label[2]).reverse().join(' · ');
+}
+
+let sectionTimer, sectionRequest, nextSectionTime = 0;
+function updateSection(){
+  clearTimeout(sectionTimer);
+  sectionRequest?.abort();
+  const info = el('sectionInfo'), svg = el('sectionView');
+  if(!stationField.validity.valid){
+    svg.replaceChildren();
+    info.textContent = '교량 구간 내 측점을 입력하세요.';
+    return;
+  }
+  slider.value = stationField.value;
+  const station = stationField.valueAsNumber;
+  const controller = sectionRequest = new AbortController();
+  const body = JSON.stringify({...JSON.parse(generatedProject),section_station:station});
+  sectionTimer = setTimeout(async ()=>{
+    nextSectionTime = performance.now() + 60;
+    try{
+      const response = await fetch('/section',{method:'POST',signal:controller.signal,
+        headers:{'Content-Type':'application/json'},body});
+      const data = await response.json();
+      if(controller.signal.aborted) return;
+      if(!response.ok) throw new Error(data.error);
+      drawSection(data);
+    }catch(error){
+      if(controller.signal.aborted) return;
+      svg.replaceChildren();
+      info.textContent = error.message;
+    }
+  },Math.max(0,nextSectionTime-performance.now()));
+}
+stationField.oninput = updateSection;
+slider.oninput = ()=>{
+  const value = slider.valueAsNumber;
+  stationField.value = value===Number(slider.min)||value===Number(slider.max)?value:
+    Math.min(Number(slider.max),Math.max(Number(slider.min),Number(value.toFixed(3))));
+  updateSection();
+};
 el('section-dxf').onclick = () => {
   const field = el('sectionStation');
   if(!field.reportValidity()) return;

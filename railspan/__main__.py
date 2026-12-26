@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         importer = CSV_IMPORTS.get(self.path)
-        if importer is None and self.path not in ("/generate", "/export/ifc", "/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
+        if importer is None and self.path not in ("/generate", "/section", "/export/ifc", "/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
             self.send_error(404)
             return
         expected = "text/csv" if importer else "application/json"
@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.rfile.read(size)
             result = importer(payload) if importer else generate(
                 json.loads(payload), longitudinal=self.path == "/export/profile-dxf",
-                transverse=self.path == "/export/section-dxf")
+                transverse=self.path in ("/section", "/export/section-dxf"))
         except (TypeError, ValueError) as error:
             self.json_reply(400, {"error": str(error)})
             return
@@ -77,6 +77,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(400, {"error": str(error)})
                 return
             self.reply(200, content, "application/x-step")
+        elif self.path == "/section":
+            lines, labels = result
+            self.json_reply(200, {"lines": list(lines), "labels": labels})
         elif self.path in ("/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
             try:
                 import ezdxf
