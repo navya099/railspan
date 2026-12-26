@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         importer = CSV_IMPORTS.get(self.path)
-        if importer is None and self.path not in ("/generate", "/export/ifc", "/export/dxf", "/export/profile-dxf"):
+        if importer is None and self.path not in ("/generate", "/export/ifc", "/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
             self.send_error(404)
             return
         expected = "text/csv" if importer else "application/json"
@@ -62,7 +62,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("프로젝트 데이터 크기를 확인하세요.")
             payload = self.rfile.read(size)
             result = importer(payload) if importer else generate(
-                json.loads(payload), longitudinal=self.path == "/export/profile-dxf")
+                json.loads(payload), longitudinal=self.path == "/export/profile-dxf",
+                transverse=self.path == "/export/section-dxf")
         except (TypeError, ValueError) as error:
             self.json_reply(400, {"error": str(error)})
             return
@@ -76,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(400, {"error": str(error)})
                 return
             self.reply(200, content, "application/x-step")
-        elif self.path in ("/export/dxf", "/export/profile-dxf"):
+        elif self.path in ("/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
             try:
                 import ezdxf
             except ImportError:

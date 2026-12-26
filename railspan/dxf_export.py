@@ -61,6 +61,8 @@ def export_profile(profile, ezdxf):
     doc = ezdxf.new("R2010", units=6)
     colors = {"GROUND": 3, "DECK": 7, "GIRDER": 2, "SPECIAL": 6, "PIER": 1,
               "FOUNDATION": 1, "BEARING": 5, "STATIONS": 7, "OBSTACLES": 4}
+    if any(layer == "VEHICLE" for layer, _, _ in lines):
+        colors.update(ACCESSORY=30, VEHICLE=5, STRUCTURE=6)
     for name, color in colors.items():
         doc.layers.new(name, dxfattribs={"color": color})
     space = doc.modelspace()

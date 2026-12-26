@@ -1,0 +1,29 @@
+import unittest
+
+from .engine import EXAMPLE, TYPES, generate
+
+
+def section(station, **options):
+    lines, _ = generate(dict(EXAMPLE, section_station=station, **options), transverse=True)
+    return {layer: points for layer, points, _ in lines}
+
+
+class SectionTests(unittest.TestCase):
+    def test_support_and_span(self):
+        for kind in TYPES:
+            layers = section(30, kind=kind)
+            self.assertTrue({"PIER", "FOUNDATION", "BEARING", "OBSTACLES"} <= layers.keys())
+            self.assertNotIn("PIER", section(55, kind=kind))
+        self.assertNotIn("OBSTACLES", section(30, site_x=500000, site_y=300000))
+        with self.assertRaises(ValueError):
+            section(111)
+
+    def test_cant_and_elevation(self):
+        for radius in (-700, 700):
+            layers = section(55, curve_radius=radius, cant_mm=100, tracks=1,
+                             profile=[[0, 15], [110, 17]], azimuth=37, site_x=400000)
+            self.assertAlmostEqual(layers["DECK"][2][1], 16)
+            for layer in ("VEHICLE", "STRUCTURE"):
+                left, right, top, _ = layers[layer]
+                self.assertGreater((left[1] - right[1]) * radius, 0)
+                self.assertGreater((top[0] - right[0]) * radius, 0)
