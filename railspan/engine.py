@@ -416,8 +416,13 @@ def generate(config):
                 for t, height in hangers:
                     x = a + length*t
                     beam(f"행어 S{index}", "special", [x, y, deck], [x, y, deck+height], .16)
+    support_plan = []
     for index, station in enumerate(stations):
         label = f"교대 A{1 if index == 0 else 2}" if index in (0, len(stations)-1) else f"교각 P{index}"
+        support_plan.append({
+            "station": station, "label": label.split()[-1],
+            "ends": [alignment.point([station, y, 0], follow_profile=False)[:2] for y in (-half, half)],
+        })
         support = girder_bottom + (alignment.elevation_at(station) - deck)
         base_ground = terrain.at(station)
         bearing_bottom = support - dimensions["bearing_height"]
@@ -612,7 +617,7 @@ def generate(config):
     ground_line = [alignment.point([s, 0, terrain.at(s)], follow_profile=False)
                    for s in ground_stations]
     return {"objects": objects, "findings": findings, "vertical_clearances": vertical_clearances,
-            "stations": stations,
+            "stations": stations, "support_plan": support_plan,
             "length": end-start, "kind": TYPES[kind],
             "ground_line": ground_line,
             "ground_profile": ground_points, "target_categories": TARGET_CATEGORIES,

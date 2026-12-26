@@ -4,6 +4,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .dxf_export import export_plan
 from .engine import EXAMPLE, generate
 from .ifc_export import export_ifc
 from .obstacle_csv import example_csv, read_obstacles
@@ -41,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         importer = CSV_IMPORTS.get(self.path)
-        if importer is None and self.path not in ("/generate", "/export/ifc"):
+        if importer is None and self.path not in ("/generate", "/export/ifc", "/export/dxf"):
             self.send_error(404)
             return
         expected = "text/csv" if importer else "application/json"
@@ -74,6 +75,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(400, {"error": str(error)})
                 return
             self.reply(200, content, "application/x-step")
+        elif self.path == "/export/dxf":
+            try:
+                import ezdxf
+            except ImportError:
+                self.json_reply(503, {"error": "DXF 내보내기 전에 python -m pip install -r railspan/requirements-dxf.txt 를 실행하세요."})
+                return
+            self.reply(200, export_plan(result, ezdxf), "application/dxf")
         else:
             self.json_reply(200, result)
 
