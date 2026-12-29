@@ -32,6 +32,16 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <h2>교량 배치</h2>
 <form id="design">
 <label>교량 형식<select name="kind"><option value="psc">PSC 거더교</option><option value="box">ST BOX 거더교</option><option value="arch">아치교</option><option value="cable">사장교</option><option value="ed">ED교</option></select></label>
+<details id="presetSettings"><summary>형식별 설계 프리셋</summary>
+<p class="muted">자동 배치 경간장과 부재 치수, 특수교 형상 설정을 형식별로 한 개씩 이 브라우저에 저장합니다.</p>
+<div class="pair">
+<label>최소 경간 (m)<input id="presetMin" type="number" min="5" max="500" step="any" required value="5"></label>
+<label>최대 경간 (m)<input id="presetMax" type="number" min="5" max="500" step="any" required value="500"></label>
+</div>
+<div class="toolbar"><button id="savePreset" type="button">현재 값 저장</button>
+<button id="applyPreset" type="button" disabled>저장값 적용</button></div>
+<p class="muted" role="status" id="presetStatus"></p>
+</details>
 <div class="pair">
 <label id="startLabel">시작 측점 (m)<input type="number" step="any" name="start" required></label>
 <label>상부 폭 (m)<input type="number" step="any" name="width" required></label>
@@ -54,7 +64,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <label>선로<select name="tracks"><option value="1">단선</option><option value="2">복선</option></select></label>
 <label>기본 지장물 이격 (m)<input type="number" step="any" name="clearance" required></label>
 </div>
-<label id="riseLabel">아치 라이즈 / 주탑 기준 높이 (m)<input type="number" step="any" name="rise" required></label>
+<label id="riseLabel">아치 라이즈 / 주탑 기준 높이 (m)<input type="number" step="any" name="rise" min="1" max="150" required></label>
 <details id="archSettings" hidden><summary>아치 형상</summary>
 <label>아치 축선<select name="arch_shape"><option value="parabolic">포물선</option><option value="circular">원호</option></select></label>
 <div class="pair">
@@ -73,11 +83,13 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 </div>
 <p class="muted">정착점 비율은 주탑에서 인접 지점까지의 측점 거리 기준입니다. 주탑 높이를 비워 두면 사장교는 기준 높이, ED교는 기준 높이의 절반을 적용합니다.</p>
 </details>
-<details><summary>부재 치수</summary>
+<details id="memberSettings"><summary>부재 치수</summary>
 <p class="muted">치수 단위는 m입니다. 비워 두면 형식 또는 상부 폭에 따른 기본값을 적용합니다.</p>
 <div class="pair">
 <label>슬래브 두께<input type="number" step="any" min=".05" max="3" name="slab_thickness" placeholder="0.35"></label>
 <label>거더 형고<input type="number" step="any" min=".2" max="15" name="girder_depth"></label>
+<label>교각 몸체 길이<input type="number" step="any" min=".2" max="20" name="pier_length" placeholder="2"></label>
+<label>교각 몸체 폭<input type="number" step="any" min=".2" max="40" name="pier_width" placeholder="상부 폭 × 0.46"></label>
 <label>코핑 높이<input type="number" step="any" min=".05" max="8" name="cap_depth" placeholder="0.65"></label>
 <label>받침 높이<input type="number" step="any" min=".05" max="3" name="bearing_height" placeholder="0.25"></label>
 <label>기초 두께<input type="number" step="any" min=".1" max="15" name="foundation_depth" placeholder="2"></label>
@@ -300,7 +312,7 @@ let focus;
 let showTerrain = true;
 const profileFields = {profile:"profile_points", ground_profile:"ground_profile", vertical_curves:"vertical_curves", cant_profile:"cant_profile", plan_segments:"plan_segments"};
 const defaultKeys = ['track_spacing','gauge_base','vehicle_width','vehicle_height','structure_width','structure_height','curve_radius','cant_mm'];
-const dimensions = ['slab_thickness','girder_depth','cap_depth','bearing_height','foundation_depth',
+const dimensions = ['slab_thickness','girder_depth','pier_length','pier_width','cap_depth','bearing_height','foundation_depth',
   'foundation_length','foundation_width'];
 const accessorySides = ['rail_side','walkway_side','drain_side'];
 const accessoryDimensions = ['railing_height','walkway_width','drain_diameter','drain_drop','drain_inset'];
@@ -308,6 +320,73 @@ const keys = ['start','width','deck','ground','rise','tracks','clearance','lengt
 let defaults = {};
 const projectVersion = 2;
 const cableDefaults = {tower_height:'', cable_planes:2, cable_count:4, anchor_start_pct:25, anchor_end_pct:85};
+const presetStatus = el('presetStatus');
+const presetKey = ()=> 'railspan.preset.v1.'+field('kind').value;
+function presetFields(){
+  const special = {arch:['rise','arch_shape','arch_rib_thickness','arch_hanger_count'],
+    cable:['rise',...Object.keys(cableDefaults)],ed:['rise',...Object.keys(cableDefaults)]};
+  return [...dimensions,...(special[field('kind').value] || [])];
+}
+function spanLimits(){
+  const minimum = el('presetMin').valueAsNumber, maximum = el('presetMax').valueAsNumber;
+  if(!(minimum>=5 && minimum<=maximum && maximum<=500)){
+    throw new Error('경간장 범위는 5~500 m 안에서 최소값부터 입력하세요.');
+  }
+  return {minimum,maximum};
+}
+function setLimits(limits){
+  for(const [id,key,fallback] of [['presetMin','minimum',5],['presetMax','maximum',500]]){
+    el(id).value = moveForm.elements[key].value = limits?.[key] ?? fallback;
+  }
+}
+function showPreset(){
+  try{
+    const saved = JSON.parse(localStorage.getItem(presetKey()));
+    el('applyPreset').disabled = !saved;
+    el('savePreset').textContent = saved ? '덮어쓰기' : '현재 값 저장';
+    presetStatus.textContent = saved ? '저장값 · '+saved.minimum+'~'+saved.maximum+' m · 거더 형고 '+
+      (saved.values.girder_depth ? saved.values.girder_depth+' m' : '기본값') : '이 형식의 저장값이 없습니다.';
+  }catch(error){presetStatus.textContent = error.message;}
+}
+function validatePreset(data){
+  if(!(Number.isFinite(data.minimum) && Number.isFinite(data.maximum) &&
+       data.minimum>=5 && data.maximum<=500 && data.minimum<=data.maximum)){
+    throw new Error('프리셋 경간장 범위를 확인하세요.');
+  }
+  for(const key of presetFields()){
+    const input = field(key).cloneNode(true);
+    input.disabled = false;
+    input.value = data.values[key];
+    if(input.value!==data.values[key] || !input.checkValidity()){
+      throw new Error(field(key).closest('label').firstChild.textContent+' 입력값을 확인하세요.');
+    }
+  }
+  if(+data.values.anchor_start_pct >= +data.values.anchor_end_pct){
+    throw new Error('가까운 정착점 비율은 먼 정착점보다 작아야 합니다.');
+  }
+}
+el('savePreset').onclick = ()=>{
+  try{
+    const values = Object.fromEntries(presetFields().map(key=>[key,field(key).value]));
+    const data = {...spanLimits(),values};
+    validatePreset(data);
+    localStorage.setItem(presetKey(),JSON.stringify(data));
+    showPreset();
+    presetStatus.textContent += ' · 저장 완료';
+  }catch(error){presetStatus.textContent = error.message;}
+};
+el('applyPreset').onclick = ()=>{
+  try{
+    const data = JSON.parse(localStorage.getItem(presetKey()));
+    validatePreset(data);
+    for(const key of presetFields()) field(key).value = data.values[key];
+    setLimits(data);
+    resetMoves();
+    presetStatus.textContent = '입력값에 적용했습니다. 모델을 다시 생성하세요.';
+    el('memberSettings').open = true;
+  }catch(error){presetStatus.textContent = error.message;}
+};
+field('kind').addEventListener('change',showPreset);
 async function loadExample(){
   const response = await fetch('/example');
   if(!response.ok) throw new Error('예제를 불러올 수 없습니다.');
@@ -336,6 +415,8 @@ function fill(data){
     el(id).textContent = '';
   }
   field('kind').value = data.kind;
+  setLimits(data.span_limits);
+  showPreset();
   field('arch_shape').value = data.arch_shape ?? 'parabolic';
   for(const [key, value] of Object.entries(cableDefaults)) field(key).value = data[key] ?? value;
   field('arch_rib_thickness').value = data.arch_rib_thickness ?? .65;
@@ -355,7 +436,7 @@ function fill(data){
   toggleFields();
 }
 function config(){
-  const data = {project_version:projectVersion, kind:field('kind').value,
+  const data = {project_version:projectVersion, span_limits:spanLimits(), kind:field('kind').value,
     obstacles:JSON.parse(field('obstacles').value)};
   data.arch_shape = field('arch_shape').value;
   for(const key of ['arch_rib_thickness','arch_hanger_count']) data[key] = field(key).valueAsNumber;
@@ -501,6 +582,13 @@ function loadPiers(model){
     new Option('P'+i+' · '+model.stations[i].toFixed(3)+' m',i)));
   resetMoves();
 }
+for(const [id,key] of [['presetMin','minimum'],['presetMax','maximum']]){
+  el(id).oninput = ()=>{
+    moveForm.elements[key].value = el(id).value;
+    resetMoves();
+  };
+  moveForm.elements[key].oninput = ()=>{el(id).value = moveForm.elements[key].value;};
+}
 moveForm.oninput = resetMoves;
 function designUnchanged(){
   if(originalInputs===designSnapshot()) return true;
@@ -546,7 +634,7 @@ moveForm.onsubmit = async event=>{
         const stations = layout ? option.stations : result.stations.slice();
         if(!layout) stations[settings.pier] = option.station;
         const changed = varyCount ? (stations.length===2 ? (stations[0]+stations[1])/2 : stations[1]) : stations.find((s,i)=>s!==result.stations[i]);
-        const next = {...project,spans:[],support_stations:stations,start:stations[0]};
+        const next = {...project,span_limits:spanLimits(),spans:[],support_stations:stations,start:stations[0]};
         resetMoves();
         fill(next);
         await generate(next);

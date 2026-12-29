@@ -106,3 +106,18 @@ class PierTests(unittest.TestCase):
         project = dict(EXAMPLE, obstacles=[], spans=[], support_stations=[10, 120])
         options = search(project=project, vary_count=True, minimum=55, maximum=55)
         self.assertEqual(options[0]["stations"], (10, 65, 120))
+
+    def test_pier_dimensions_and_probe_consistency(self):
+        project = dict(EXAMPLE, pier_length=8, pier_width=6)
+        model = generate(project)
+        bodies = [o for o in model["objects"] if o["name"] in ("교대 A1", "교각 P1")]
+        self.assertEqual([o["max"][0]-o["min"][0] for o in bodies], [2, 8])
+        self.assertEqual(bodies[1]["max"][1]-bodies[1]["min"][1], 6)
+        # First and last probes represent piers even when their indices match abutments.
+        probes = generate(project, support_probes=[22, 30, 80, 39])
+        self.assertGreater(probes[22], 0)
+        self.assertGreater(probes[39], 0)
+        self.assertEqual(generate(EXAMPLE, support_probes=[22, 39]), {22: 0, 39: 0})
+        for key in ("pier_length", "pier_width"):
+            with self.assertRaises(ValueError):
+                generate(dict(project, **{key: -1}))

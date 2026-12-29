@@ -291,6 +291,8 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
     parameters = {
         "slab_thickness": ("슬래브 두께", .35, .05, 3),
         "girder_depth": ("거더 형고", 1.7 if kind == "psc" else 2.2, .2, 15),
+        "pier_length": ("교각 몸체 길이", 2, .2, 20),
+        "pier_width": ("교각 몸체 폭", width * .46, .2, 40),
         "cap_depth": ("코핑 높이", .65, .05, 8),
         "bearing_height": ("받침 높이", .25, .05, 3),
         "foundation_depth": ("기초 두께", 2, .1, 15),
@@ -442,7 +444,10 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
         box(f"{label} 기초", "foundation",
             [station-foundation_half_length, -foundation_half_width, base_ground-dimensions["foundation_depth"]],
             [station+foundation_half_length, foundation_half_width, base_ground])
-        box(label, "pier", [station-1, -half*.46, base_ground], [station+1, half*.46, cap_bottom])
+        is_pier = probing or 0 < index < len(stations)-1
+        dx = dimensions["pier_length"] / 2 if is_pier else 1
+        dy = dimensions["pier_width"] / 2 if is_pier else half*.46
+        box(label, "pier", [station-dx, -dy, base_ground], [station+dx, dy, cap_bottom])
         box(f"{label} 코핑", "pier", [station-1.3, -half*.93, cap_bottom],
             [station+1.3, half*.93, bearing_bottom])
         for offset in offsets:
