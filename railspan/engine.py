@@ -430,6 +430,7 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
         if cap_bottom - base_ground <= 1e-8:
             raise ValueError(f"{label} 측점 {station:g} m에 몸체를 배치할 높이가 부족합니다. "
                              "부재 치수와 슬래브·지반 표고를 확인하세요.")
+        support_start = len(objects)
         box(f"{label} 기초", "foundation",
             [station-foundation_half_length, -foundation_half_width, base_ground-dimensions["foundation_depth"]],
             [station+foundation_half_length, foundation_half_width, base_ground])
@@ -439,6 +440,8 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
         for offset in offsets:
             box(f"{label} 받침", "bearing", [station-.35, offset-.35, bearing_bottom],
                 [station+.35, offset+.35, support])
+        for component in objects[support_start:]:
+            component["support_index"] = index
         if cables is not None and (0 < index < len(stations)-1 or len(stations) == 2):
             neighbors = stations[max(0,index-1):index] + stations[index+1:index+2]
             for y in cable_offsets:

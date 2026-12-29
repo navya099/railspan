@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .dxf_export import export_plan, export_profile
 from .engine import EXAMPLE, generate
+from .pier_moves import suggest
 from .ifc_export import export_ifc
 from .obstacle_csv import example_csv, read_obstacles
 from .profile_csv import EXAMPLES as ALIGNMENT_EXAMPLES, alignment_example, read_cant, read_plan, read_profile
@@ -42,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         importer = CSV_IMPORTS.get(self.path)
-        if importer is None and self.path not in ("/generate", "/section", "/export/ifc", "/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
+        if importer is None and self.path not in ("/generate", "/pier-moves", "/section", "/export/ifc", "/export/dxf", "/export/profile-dxf", "/export/section-dxf"):
             self.send_error(404)
             return
         expected = "text/csv" if importer else "application/json"
@@ -61,6 +62,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 200_000:
                 raise ValueError("프로젝트 데이터 크기를 확인하세요.")
             payload = self.rfile.read(size)
+            if self.path == "/pier-moves":
+                self.json_reply(200, suggest(json.loads(payload)))
+                return
             result = importer(payload) if importer else generate(
                 json.loads(payload), longitudinal=self.path == "/export/profile-dxf",
                 transverse=self.path == "/export/section-dxf", section_preview=self.path == "/section")
