@@ -257,7 +257,7 @@ def bridge_stations(config):
     return stations
 
 
-def generate(config, *, longitudinal=False, transverse=False):
+def generate(config, *, longitudinal=False, transverse=False, section_preview=False):
     if not isinstance(config, dict):
         raise ValueError("프로젝트는 JSON 객체여야 합니다.")
     kind = config.get("kind")
@@ -521,10 +521,11 @@ def generate(config, *, longitudinal=False, transverse=False):
                            required_clearance=obstacle.get("clearance", clearance),
                            clearance_mode=obstacle.get("clearance_mode", "spatial"))
 
-    if transverse:
+    if transverse or section_preview:
         from .cross_section import build_section
         station = number(config.get("section_station"), start, end)
-        return build_section(objects, alignment, terrain, station, half, track_centers, tower_ids)
+        return build_section(objects, alignment, terrain, station, half, track_centers, tower_ids,
+                             preview=section_preview)
 
     if longitudinal:
         from .longitudinal import build_profile

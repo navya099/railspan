@@ -191,6 +191,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <h2 id="modelTitle">3D 개념 모델</h2>
 <div class="toolbar">
 <button id="iso">입체</button><button id="plan">평면</button><button id="profile">측면</button>
+<button id="planeToggle" aria-pressed="true">횡단 위치 숨기기</button>
 <button id="terrain" aria-pressed="true">지반선 숨기기</button>
 <button id="gauge" aria-pressed="false">한계 단면 표시</button>
 <button id="context" aria-pressed="true">지장물 숨기기</button>
@@ -370,6 +371,9 @@ async function generate(data){
     if(id !== request) return;
     result = model;
     generatedProject = payload;
+    sectionPlane = null;
+    el('sectionView').replaceChildren();
+    el('sectionInfo').textContent = '횡단면 계산 중…';
     const field = el('sectionStation'), stops = model.stations;
     field.disabled = false;
     field.min = stops[0];
@@ -782,12 +786,15 @@ function drawSection({lines,labels}){
   el('sectionInfo').textContent = labels.map(label=>label[2]).reverse().join(' · ');
 }
 
+let sectionPlane, showPlane = true;
 let sectionTimer, sectionRequest, nextSectionTime = 0;
 function updateSection(){
   clearTimeout(sectionTimer);
   sectionRequest?.abort();
   const info = el('sectionInfo'), svg = el('sectionView');
   if(!stationField.validity.valid){
+    sectionPlane = null;
+    draw();
     svg.replaceChildren();
     info.textContent = '교량 구간 내 측점을 입력하세요.';
     return;
@@ -805,8 +812,12 @@ function updateSection(){
       if(controller.signal.aborted) return;
       if(!response.ok) throw new Error(data.error);
       drawSection(data);
+      sectionPlane = data.plane;
+      if(showPlane) draw();
     }catch(error){
       if(controller.signal.aborted) return;
+      sectionPlane = null;
+      draw();
       svg.replaceChildren();
       info.textContent = error.message;
     }
@@ -927,7 +938,39 @@ function draw(){
     ctx.stroke();
     ctx.restore();
   }
+  if(showPlane && sectionPlane){
+    const corners = sectionPlane.corners.map(point=>{
+      const [x,y] = project(point);
+      return [w/2+(x-cx)*scale, h/2+(y-cy)*scale];
+    });
+    ctx.save();
+    ctx.beginPath();
+    corners.forEach(([x,y],i)=>i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0,167,178,.19)';
+    ctx.fill();
+    ctx.strokeStyle = '#007580';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    const [x,y] = corners.reduce((a,b)=>a[1]<b[1]?a:b);
+    const text = 'STA '+sectionPlane.station.toFixed(3);
+    ctx.font = 'bold 12px system-ui';
+    const width = ctx.measureText(text).width+16;
+    const tx = Math.max(4,Math.min(w-width-4,x-width/2));
+    const ty = Math.max(4,Math.min(h-26,y-26));
+    ctx.fillStyle = '#00616b';
+    ctx.fillRect(tx,ty,width,22);
+    ctx.fillStyle = 'white';
+    ctx.fillText(text,tx+8,ty+15);
+    ctx.restore();
+  }
 }
+el('planeToggle').onclick = ()=>{
+  showPlane = !showPlane;
+  el('planeToggle').setAttribute('aria-pressed',showPlane);
+  el('planeToggle').textContent = showPlane ? '횡단 위치 숨기기' : '횡단 위치 표시';
+  draw();
+};
 function layerButtons(){
   el('terrain').textContent = showTerrain ? '지반선 숨기기' : '지반선 표시';
   el('terrain').setAttribute('aria-pressed',showTerrain);

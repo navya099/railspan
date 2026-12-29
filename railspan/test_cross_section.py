@@ -27,3 +27,20 @@ class SectionTests(unittest.TestCase):
                 left, right, top, _ = layers[layer]
                 self.assertGreater((left[1] - right[1]) * radius, 0)
                 self.assertGreater((top[0] - right[0]) * radius, 0)
+
+    def test_plane_matches_support_normal(self):
+        for radius in (-700, 700):
+            config = dict(EXAMPLE, section_station=30, curve_radius=radius,
+                          azimuth=37, site_x=400000, site_y=300000)
+            model = generate(config)
+            plane = generate(config, section_preview=True)["plane"]
+            self.assertEqual(plane["station"], 30)
+            a, b = model["support_plan"][1]["ends"]
+            left, right, upper_right, upper_left = plane["corners"]
+            self.assertEqual(left[:2], upper_left[:2])
+            self.assertEqual(right[:2], upper_right[:2])
+            self.assertLess(left[2], 0)
+            self.assertGreater(upper_left[2], 15)
+            for i in (0, 1):
+                self.assertAlmostEqual(left[i]+right[i], a[i]+b[i])
+                self.assertAlmostEqual(left[i]-right[i], (b[i]-a[i])*17/11)

@@ -23,7 +23,7 @@ def cut_cell(vertices):
     return tuple(sorted(hits, key=lambda p: math.atan2(p[1] - cz, p[0] - cy)))
 
 
-def build_section(objects, alignment, terrain, station, half, track_centers, tower_ids):
+def build_section(objects, alignment, terrain, station, half, track_centers, tower_ids, *, preview=False):
     origin = alignment.point([station, 0, 0])
     left = alignment.point([station, 1, 0])
     nx, ny = left[0] - origin[0], left[1] - origin[1]
@@ -65,4 +65,15 @@ def build_section(objects, alignment, terrain, station, half, track_centers, tow
     top = max(z for _, points, _ in lines for _, z in points)
     labels.append(("STATIONS", (-extent, top + 1),
                    f"STA {station:.3f}  EL {alignment.elevation_at(station):.3f} m"))
-    return lines, labels
+    if not preview:
+        return lines, labels
+
+    # Limit the locator to the bridge vicinity even for wide or deep obstacles.
+    members = [(x, z) for layer, points, _ in lines if layer != "OBSTACLES" for x, z in points]
+    width = max(abs(x) for x, _ in members)
+    low = min(z for _, z in members) - .5
+    high = max(z for _, z in members) + .5
+    corners = [[origin[0] + offset * nx, origin[1] + offset * ny, z]
+               for offset, z in ((width, low), (-width, low), (-width, high), (width, high))]
+    return {"lines": list(lines), "labels": labels,
+            "plane": {"station": station, "corners": corners}}
