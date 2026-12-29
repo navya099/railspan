@@ -34,7 +34,7 @@ def build_section(objects, alignment, terrain, station, half, track_centers, tow
 
     ground = terrain.at(station)
     extent = half + 3
-    lines = {("GROUND", ((-extent, ground), (extent, ground)), False): None}
+    lines = {("GROUND", ((-extent, ground), (extent, ground)), False): []}
     labels = []
     for item in objects:
         lo, hi = item["min"], item["max"]
@@ -43,7 +43,7 @@ def build_section(objects, alignment, terrain, station, half, track_centers, tow
             points = cut_cell([local((x, y, z)) for x in (lo[0], hi[0])
                                for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
             if points and min(p[0] for p in points) <= extent and max(p[0] for p in points) >= -extent:
-                lines["OBSTACLES", points, True] = None
+                lines.setdefault(("OBSTACLES", points, True), []).append(item["id"])
                 labels.append(("OBSTACLES", (min(points)[0], hi[2]), " ".join(item["name"].splitlines())))
             continue
         if not lo[0] - 1e-8 <= station <= hi[0] + 1e-8:
@@ -52,7 +52,7 @@ def build_section(objects, alignment, terrain, station, half, track_centers, tow
             for _, _, vertices in alignment.cells(item, None, follow_profile=True):
                 points = cut_cell([local(p) for p in vertices])
                 if points:
-                    lines[layer, points, True] = None
+                    lines.setdefault((layer, points, True), []).append(item["id"])
             continue
         follows = layer not in ("FOUNDATION", "PIER", "BEARING") and item["id"] not in tower_ids
         center = track_centers.get(item["id"])
@@ -60,7 +60,7 @@ def build_section(objects, alignment, terrain, station, half, track_centers, tow
             layer = "VEHICLE" if item["name"].endswith("차량한계") else "STRUCTURE"
         points = tuple(local(alignment.point([station, y, z], center, follow_profile=follows))[1:]
                        for y, z in ((hi[1], lo[2]), (lo[1], lo[2]), (lo[1], hi[2]), (hi[1], hi[2])))
-        lines[layer, points, True] = None
+        lines.setdefault((layer, points, True), []).append(item["id"])
 
     top = max(z for _, points, _ in lines for _, z in points)
     labels.append(("STATIONS", (-extent, top + 1),
@@ -75,5 +75,5 @@ def build_section(objects, alignment, terrain, station, half, track_centers, tow
     high = max(z for _, z in members) + .5
     corners = [[origin[0] + offset * nx, origin[1] + offset * ny, z]
                for offset, z in ((width, low), (-width, low), (-width, high), (width, high))]
-    return {"lines": list(lines), "labels": labels,
+    return {"lines": list(lines), "object_ids": list(lines.values()), "labels": labels,
             "plane": {"station": station, "corners": corners}}

@@ -17,6 +17,9 @@ canvas:active{cursor:grabbing}.muted{color:#4b6079}.results{margin-top:16px}.scr
 table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:7px;border-bottom:1px solid #dfe5ed}th{background:white;position:sticky;top:0}
 td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-actions button+button{margin-left:6px}.error{color:#a12724;min-height:1.2em}textarea{width:100%;resize:vertical;font-family:monospace}summary{cursor:pointer}
 @media(max-width:760px){main{grid-template-columns:1fr}header{align-items:start;flex-direction:column}}
+#sectionView [data-hit]{stroke-width:3;fill-opacity:.32}
+#sectionView [data-hit="part"]{stroke:#b31850;fill:#df3167}
+#sectionView [data-hit="target"]{stroke:#6532b7;fill:#995feb;stroke-dasharray:6 3}
 </style>
 <header><h1>Railspan · 철도 교량 개념설계</h1><div class="toolbar">
 <button id="sample" type="button">예제 불러오기</button>
@@ -206,6 +209,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <datalist id="sectionStops"></datalist><button id="section-dxf" disabled>횡단면 DXF</button>
 <span id="sectionRange" class="muted"></span></div>
 <strong id="sectionInfo" role="status"></strong>
+<div id="hitInfo" hidden><span id="hitSummary" role="status"></span> <button id="clearHit">선택 해제</button></div>
 <svg id="sectionView" role="img" aria-label="측점 횡단면" style="display:block;width:100%;height:clamp(280px,42vh,480px);background:#f5f8fc;margin:10px 0"></svg>
 <div class="toolbar"><span style="color:#405971">■ 교량</span><span style="color:#1461ce">□ 차량한계</span>
 <span style="color:#8239bb">┄ 건축한계</span><span style="color:#008778">■ 부속품</span>
@@ -370,6 +374,7 @@ async function generate(data){
     const model = await requestModel(payload);
     if(id !== request) return;
     result = model;
+    clearHit();
     generatedProject = payload;
     sectionPlane = null;
     el('sectionView').replaceChildren();
@@ -445,7 +450,19 @@ function stationButton(hit){
   const target = result.objects[hit.target-1];
   button.textContent = hit.station;
   button.setAttribute('aria-label', target.name + ' 측점 ' + hit.station + ' m');
-  button.onclick = () => highlight([hit.part, hit.target], hit.point);
+  button.onclick = () => {
+    const station = Math.max(Number(stationField.min), Math.min(Number(stationField.max),hit.station));
+    stationField.value = station;
+    if(!showPlane) el('planeToggle').click();
+    sectionPlane = null;
+    el('sectionView').replaceChildren();
+    el('sectionInfo').textContent = '횡단면 계산 중…';
+    clearHit();
+    highlight([hit.part,hit.target],hit.point);
+    activeHit = hit;
+    updateSection();
+    el('sectionSlider').scrollIntoView({block:'center'});
+  };
   return button;
 }
 function highlight(ids, point){
@@ -481,6 +498,7 @@ function renderMembers(){
     button.onclick = () => {
       const vertices = member.mesh?.[Math.floor(member.mesh.length / 2)] ?? corners(member);
       const point = [0,1,2].map(axis => vertices.reduce((sum,p) => sum+p[axis],0)/vertices.length);
+      clearHit();
       highlight([member.id],point);
     };
     row.insertCell().append(button);
@@ -761,7 +779,19 @@ el('dxf').onclick = () => exportDrawing('dxf','railspan-bridge-plan.dxf','applic
 const slider = el('sectionSlider'), stationField = el('sectionStation');
 const sectionColors = {GROUND:'#698445', VEHICLE:'#1461ce', STRUCTURE:'#8239bb',
   OBSTACLES:'#ce4920', ACCESSORY:'#008778', SPECIAL:'#a96817', BEARING:'#183451'};
-function drawSection({lines,labels}){
+let activeHit;
+el("clearHit").onclick = clearHit;
+function clearHit(){
+  if(!activeHit) return;
+  activeHit = null;
+  el('hitInfo').hidden = true;
+  for(const shape of el('sectionView').querySelectorAll('[data-hit]')) delete shape.dataset.hit;
+  selected = [];
+  focus = undefined;
+  zoom = 1;
+  draw();
+}
+function drawSection({lines,labels,object_ids,plane}){
   const svg = el('sectionView');
   const points = lines.flatMap(line => line[1]);
   const half = Math.max(...points.map(p=>Math.abs(p[0]))) * 1.08;
@@ -769,9 +799,15 @@ function drawSection({lines,labels}){
   const top = Math.max(...elevations), bottom = Math.min(...elevations);
   const margin = (top-bottom)*.06;
   svg.setAttribute('viewBox',[-half,-top-margin,2*half,top-bottom+2*margin].join(' '));
-  const shapes = lines.map(([layer,vertices,closed])=>{
+  const hit = activeHit;
+  const shapes = lines.map(([layer,vertices,closed],index)=>{
     const shape = document.createElementNS(svg.namespaceURI,closed?'polygon':'polyline');
     shape.dataset.layer = layer;
+    if(hit){
+      const ids = object_ids[index];
+      if(ids.includes(hit.part)) shape.dataset.hit = 'part';
+      if(ids.includes(hit.target)) shape.dataset.hit = 'target';
+    }
     shape.setAttribute('points',vertices.map(([x,z])=>x+','+(-z)).join(' '));
     const color = sectionColors[layer] || '#405971';
     shape.setAttribute('stroke',color);
@@ -782,6 +818,18 @@ function drawSection({lines,labels}){
     if(layer==='STRUCTURE') shape.setAttribute('stroke-dasharray','6 3');
     return shape;
   });
+  if(hit){
+    shapes.sort((a,b)=>Number(!!a.dataset.hit)-Number(!!b.dataset.hit));
+    const info = el('hitInfo');
+    const describe = (key,id,label)=>{
+      const visible = shapes.some(shape=>shape.dataset.hit===key);
+      return label+' '+result.objects[id-1].name+(visible?'':' (단면에 없음)');
+    };
+    const atEnd = plane.station!==hit.station ? ' · 교량 범위 밖 측점으로 가장 가까운 끝단 표시' : '';
+    el("hitSummary").textContent = [hit.status,describe('part',hit.part,'빨간 실선'),
+      describe('target',hit.target,'보라색 점선'),'이격 '+hit.distance+' m / 요구 '+hit.required+' m'].join(' · ')+atEnd;
+    info.hidden = false;
+  }
   svg.replaceChildren(...shapes);
   el('sectionInfo').textContent = labels.map(label=>label[2]).reverse().join(' · ');
 }
@@ -823,8 +871,9 @@ function updateSection(){
     }
   },Math.max(0,nextSectionTime-performance.now()));
 }
-stationField.oninput = updateSection;
+stationField.oninput = ()=>{clearHit(); updateSection();};
 slider.oninput = ()=>{
+  clearHit();
   const value = slider.valueAsNumber;
   stationField.value = value===Number(slider.min)||value===Number(slider.max)?value:
     Math.min(Number(slider.max),Math.max(Number(slider.min),Number(value.toFixed(3))));
@@ -983,7 +1032,7 @@ el('terrain').onclick = () => {showTerrain = !showTerrain; layerButtons(); draw(
 el('gauge').onclick = () => {gauge = !gauge; layerButtons(); draw();};
 el('context').onclick = () => {context = !context; layerButtons(); draw();};
 for(const [id,a,t] of [['iso',.33,.48],['plan',0,Math.PI/2],['profile',0,0]]){
-  el(id).onclick = () => {az=a; tilt=t; zoom=1; focus=undefined; selected=[]; draw();};
+  el(id).onclick = () => {az=a; tilt=t; zoom=1; focus=undefined; if(!activeHit) selected=[]; draw();};
 }
 let drag;
 canvas.onpointerdown = event => {

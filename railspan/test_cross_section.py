@@ -44,3 +44,17 @@ class SectionTests(unittest.TestCase):
             for i in (0, 1):
                 self.assertAlmostEqual(left[i]+right[i], a[i]+b[i])
                 self.assertAlmostEqual(left[i]-right[i], (b[i]-a[i])*17/11)
+
+    def test_section_identifies_finding_objects(self):
+        model = generate(EXAMPLE)
+        for hit in model["findings"] + model["vertical_clearances"]:
+            preview = generate(dict(EXAMPLE, section_station=hit["station"]), section_preview=True)
+            ids = preview["object_ids"]
+            self.assertEqual(len(ids), len(preview["lines"]))
+            self.assertTrue({hit["part"], hit["target"]} <= set().union(*ids))
+
+    def test_shared_contour_tracks_both_spans(self):
+        preview = generate(dict(EXAMPLE, section_station=30), section_preview=True)
+        girders = [ids for line, ids in zip(preview["lines"], preview["object_ids"])
+                   if line[0] == "GIRDER"]
+        self.assertEqual([len(ids) for ids in girders], [2]*4)
