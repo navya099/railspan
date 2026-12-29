@@ -226,7 +226,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 </section>
 <section class="results">
 <h2>교각 위치 조정</h2>
-<p class="muted">교대와 다른 교각을 고정하고 선택한 교각의 지장물 간섭을 해소하는 양방향 후보를 찾습니다. 경간장 제한은 전체 경간에 적용됩니다. 기본 5~500 m는 프로그램 입력 범위이며 형식별 허용 경간은 직접 지정하세요.</p>
+<p class="muted">개별 이동은 선택한 교각만 조정합니다. 전체 배치는 양쪽 교대를 고정하고 모든 중간 교각을 함께 조정합니다. 경간장 제한은 전체 경간에 적용됩니다. 기본 5~500 m는 프로그램 입력 범위이며 형식별 허용 경간은 직접 지정하세요.</p>
 <form id="moveForm" class="toolbar" style="align-items:center">
 <label>간섭 교각<select id="movePier" name="pier"></select></label>
 <label>최소 경간 (m)<input name="minimum" type="number" min="5" max="500" step="any" value="5" required></label>
@@ -234,6 +234,7 @@ td button{padding:3px 6px}.alternative-actions{white-space:nowrap}.alternative-a
 <label>최대 이동 ± (m)<input name="limit" type="number" min="0.1" max="100" step="any" value="15" required></label>
 <label>탐색 간격 (m)<input name="step" type="number" min="0.1" max="100" step="any" value="1" required></label>
 <button id="findMoves" disabled>이동안 찾기</button>
+<button id="findLayouts" class="primary" disabled>전체 배치안 찾기</button>
 </form>
 <p id="moveStatus" role="status"></p>
 <div id="moveOptions"></div>
@@ -469,6 +470,7 @@ function resetMoves(){
   moveVersion++;
   el('moveOptions').replaceChildren();
   el('findMoves').disabled = !movePier.value;
+  el('findLayouts').disabled = !result || result.stations.length<3;
   el('moveStatus').textContent = movePier.value ? '' : '외부 지장물 간섭이 있는 중간 교각이 없습니다.';
 }
 function loadPiers(model){
@@ -491,46 +493,64 @@ moveForm.onsubmit = async event=>{
   event.preventDefault();
   if(!designUnchanged()) return;
   resetMoves();
+  const layout = event.submitter===el('findLayouts');
   const version = moveVersion;
   const status = el('moveStatus');
   const settings = Object.fromEntries([...new FormData(moveForm)].map(([k,v])=>[k,Number(v)]));
   const project = JSON.parse(generatedProject);
-  el('findMoves').disabled = true;
+  el('findMoves').disabled = el('findLayouts').disabled = true;
   status.textContent = '이동 후보별 간섭 검토 중…';
   try {
     const response = await fetch('/pier-moves',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({project,...settings})});
+      body:JSON.stringify({project,layout,...settings})});
     const options = await response.json();
     if(version!==moveVersion) return;
     if(!response.ok) throw new Error(options.error);
     status.textContent = options.length ? '전체 간섭 '+result.findings.length+'건 · 적용하면 교대·교각 측점 입력 방식으로 변경됩니다.' :
-      '조건을 만족하는 이동안이 없습니다. 경간장과 이동 범위, 탐색 간격을 확인하세요.';
-    for(const option of options){
+      layout ? '검토한 후보 중 추천할 전체 배치안이 없습니다. 경간장과 이동 범위, 탐색 간격을 확인하세요.' : '조건을 만족하는 이동안이 없습니다.';
+    if(layout && options.length){
+      const lengths = result.stations.slice(1).map((s,i)=>s-result.stations[i]);
+      const mean = result.length/lengths.length;
+      const spread = Math.sqrt(lengths.reduce((sum,x)=>sum+(x-mean)**2,0)/lengths.length);
+      status.textContent += ' 현재 경간 표준편차 '+spread.toFixed(2)+' m · 작을수록 경간이 균등합니다.';
+    }
+    for(const [index,option] of options.entries()){
       const row = document.createElement('p');
       const apply = document.createElement('button');
-      apply.textContent = 'P'+settings.pier+' → '+option.station.toFixed(3)+' m 적용';
+      apply.textContent = layout ? '배치안 '+(index+1)+' 적용' : 'P'+settings.pier+' → '+option.station.toFixed(3)+' m 적용';
       apply.onclick = async ()=>{
         if(version!==moveVersion || !designUnchanged()) return;
-        const stations = result.stations.slice();
-        stations[settings.pier] = option.station;
+        const stations = layout ? option.stations : result.stations.slice();
+        if(!layout) stations[settings.pier] = option.station;
+        const changed = stations.find((s,i)=>s!==result.stations[i]);
         const next = {...project,spans:[],support_stations:stations,start:stations[0]};
         resetMoves();
         fill(next);
         await generate(next);
         if(generatedProject!==JSON.stringify(next)) return;
-        stationField.value = option.station;
+        stationField.value = changed;
         updateSection();
         el('moveStatus').textContent = apply.textContent+' 완료 · 전체 간섭 '+result.findings.length+'건';
         canvas.scrollIntoView({block:'start'});
       };
-      row.append(apply,' 이동 '+(option.move>0?'+':'')+Number(option.move.toFixed(3))+' m · 인접 경간 '+
+      if(layout){
+        const moves = option.stations.map((s,i)=>s===result.stations[i] ? '' :
+          'P'+i+' → '+Number(s.toFixed(3))).filter(Boolean);
+        row.append(apply,' 남은 간섭 '+option.remaining+'건 · 경간 표준편차 '+option.spread.toFixed(2)+
+          ' m · 총 이동 '+Number(option.movement.toFixed(3))+' m',document.createElement('br'),
+          '경간 (m) '+option.spans.map(s=>Number(s.toFixed(3))).join(' / '),
+          document.createElement('br'),'변경 측점 (m) '+moves.join(', '));
+      }else row.append(apply,' 이동 '+(option.move>0?'+':'')+Number(option.move.toFixed(3))+' m · 인접 경간 '+
         option.adjacent.map(x=>Number(x.toFixed(3))).join(' / ')+' m · 남은 간섭 '+option.remaining+'건');
       el('moveOptions').append(row);
     }
   }catch(error){
     if(version===moveVersion) status.textContent = error.message;
   }finally{
-    if(version===moveVersion) el('findMoves').disabled = false;
+    if(version===moveVersion){
+      el('findMoves').disabled = !movePier.value;
+      el('findLayouts').disabled = result.stations.length<3;
+    }
   }
 };
 function stationButton(hit){

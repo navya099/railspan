@@ -257,7 +257,7 @@ def bridge_stations(config):
     return stations
 
 
-def generate(config, *, longitudinal=False, transverse=False, section_preview=False):
+def generate(config, *, longitudinal=False, transverse=False, section_preview=False, support_probes=None):
     if not isinstance(config, dict):
         raise ValueError("프로젝트는 JSON 객체여야 합니다.")
     kind = config.get("kind")
@@ -417,7 +417,11 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
                     x = a + length*t
                     beam(f"행어 S{index}", "special", [x, y, deck], [x, y, deck+height], .16)
     support_plan = []
-    for index, station in enumerate(stations):
+    # Probe many independent pier locations in one pass through the clearance engine.
+    probing = support_probes is not None
+    if probing:
+        probe_hits = {}
+    for index, station in enumerate(support_probes if probing else stations):
         label = f"교대 A{1 if index == 0 else 2}" if index in (0, len(stations)-1) else f"교각 P{index}"
         support_plan.append({
             "station": station, "label": label.split()[-1],
@@ -427,7 +431,11 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
         base_ground = terrain.at(station)
         bearing_bottom = support - dimensions["bearing_height"]
         cap_bottom = bearing_bottom - dimensions["cap_depth"]
-        if cap_bottom - base_ground <= 1e-8:
+        if probing:
+            if cap_bottom - base_ground <= 1e-8:
+                continue
+            probe_hits[index] = 0
+        elif cap_bottom - base_ground <= 1e-8:
             raise ValueError(f"{label} 측점 {station:g} m에 몸체를 배치할 높이가 부족합니다. "
                              "부재 치수와 슬래브·지반 표고를 확인하세요.")
         support_start = len(objects)
@@ -442,6 +450,8 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
                 [station+.35, offset+.35, support])
         for component in objects[support_start:]:
             component["support_index"] = index
+        if probing:
+            continue
         if cables is not None and (0 < index < len(stations)-1 or len(stations) == 2):
             neighbors = stations[max(0,index-1):index] + stations[index+1:index+2]
             for y in cable_offsets:
@@ -524,6 +534,8 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
                            required_clearance=obstacle.get("clearance", clearance),
                            clearance_mode=obstacle.get("clearance_mode", "spatial"))
 
+    if probing:
+        objects = [o for o in objects if "support_index" in o or o["role"] == "obstacle"]
     if transverse or section_preview:
         from .cross_section import build_section
         station = number(config.get("section_station"), start, end)
@@ -589,6 +601,10 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
             if center is None:
                 continue
             violation = best <= 1e-8 or best < limit
+            if probing:
+                if violation:
+                    probe_hits[part["support_index"]] += 1
+                continue
             new_minimum = vertical and best < zone_minimum
             if not violation and not new_minimum:
                 continue
@@ -623,6 +639,8 @@ def generate(config, *, longitudinal=False, transverse=False, section_preview=Fa
                 "target": target["id"], "category": target["category"], "required": limit,
                 "status": "해당 부재 없음", "part": None, "station": None, "distance": None,
             })
+    if probing:
+        return {support_probes[i]: count for i, count in probe_hits.items()}
     count = max(1, math.ceil((end - start) / 5)) if curved else 1
     ground_stations = sorted({start, end, *stations, *alignment.plan_breaks,
                               *(start + (end - start) * step / count for step in range(1, count)),
