@@ -77,3 +77,32 @@ class PierTests(unittest.TestCase):
     def test_cable_gauge_conflicts_excluded(self):
         project = dict(EXAMPLE, kind="cable", curve_radius=-700, cant_mm=100)
         self.assertEqual(search(project=project, layout=True, step=2, maximum=50), [])
+
+    def test_variable_count_recheck(self):
+        for kind in TYPES:
+            project = dict(EXAMPLE, kind=kind, obstacles=[], start=125.625, width=24)
+            options = search(project=project, vary_count=True, minimum=20, maximum=60,
+                             min_count=2, max_count=5)
+            self.assertTrue(options, kind)
+            for option in options:
+                path = option["stations"]
+                self.assertEqual((path[0], path[-1]), (125.625, 235.625))
+                self.assertNotEqual(option["count"], 3)
+                self.assertEqual(len(path), option["count"]+1)
+                self.assertTrue(all(20 <= s <= 60 for s in option["spans"]))
+                trial = dict(project, spans=[], support_stations=list(path))
+                self.assertEqual(len(generate(trial)["findings"]), option["remaining"])
+
+    def test_count_selection(self):
+        options = search(vary_count=True, min_count=1, max_count=5)
+        self.assertEqual([o["count"] for o in options], [1, 2, 4])
+        self.assertTrue(all(o["remaining"] == 0 for o in options))
+        self.assertEqual(search(vary_count=True, min_count=3, max_count=3), [])
+        self.assertEqual(search(vary_count=True, minimum=60, maximum=100), [])
+        with self.assertRaises(ValueError):
+            search(vary_count=True, min_count=4, max_count=2)
+
+    def test_single_span_to_multiple(self):
+        project = dict(EXAMPLE, obstacles=[], spans=[], support_stations=[10, 120])
+        options = search(project=project, vary_count=True, minimum=55, maximum=55)
+        self.assertEqual(options[0]["stations"], (10, 65, 120))

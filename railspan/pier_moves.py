@@ -1,4 +1,4 @@
-"""Screen individual pier moves against the same checks as the viewer."""
+"""Screen pier moves and alternative span layouts with the viewer clearance engine."""
 from heapq import nsmallest
 
 from .engine import generate, number
@@ -26,6 +26,11 @@ def suggest(data):
     project = data.get("project")
     original = generate(project)
     stations = original["stations"]
+    if data.get("vary_count") is True:
+        low, high = data.get("min_count", 1), data.get("max_count", 30)
+        if type(low) is not int or type(high) is not int or not 1 <= low <= high <= 30:
+            raise ValueError("경간 수 범위는 1~30 사이의 정수로 최소값부터 입력하세요.")
+        return span_options(project, original, minimum, maximum, step, limit, low, high)
     if data.get("layout") is True:
         return layouts(project, original, minimum, maximum, step, limit)
     i = data.get("pier")
@@ -62,19 +67,14 @@ def suggest(data):
     return sorted(options, key=lambda opt: (opt["remaining"], abs(opt["move"])))
 
 
-def layouts(project, original, minimum, maximum, step, limit):
-    """Keep several paths per station, then recheck shortlisted complete models."""
-    stations = original["stations"]
-    if len(stations) < 3:
-        raise ValueError("중간 교각이 없는 단경간 교량입니다.")
+def candidate_paths(project, stations, minimum, maximum, step, limit, *, varying=False):
+    """Rank feasible paths around either existing or equally spaced supports."""
     mean = (stations[-1] - stations[0]) / (len(stations) - 1)
-    if not minimum - 1e-8 <= mean <= maximum + 1e-8:
-        return []
     count = int(limit / step + 1e-8)
     grid = [[s + n * step for n in range(-count, count+1)
              if stations[0] < s + n * step < stations[-1]] for s in stations[1:-1]]
     probes = sorted({s for row in grid for s in row})
-    hits = generate(project, support_probes=probes)
+    hits = generate(project, support_probes=probes) if probes else {}
     hits[stations[-1]] = 0
     grid.append([stations[-1]])
 
@@ -91,20 +91,33 @@ def layouts(project, original, minimum, maximum, step, limit):
                     for prev, states in paths.items()
                     if minimum-1e-8 <= s-prev <= maximum+1e-8
                     for total, variance, shift, path in states)
-                best = nsmallest(6, candidates, key=rank)
+                best = nsmallest(3 if varying else 6, candidates, key=rank)
                 if best:
                     following[s] = best
             paths = following
         return paths.get(stations[-1], [])
 
-    # Include low-displacement solutions even when balancing would move many piers.
-    pool = shortlist(lambda p: p[:3]) + shortlist(lambda p: (p[0], p[2], p[1]))
+    pool = shortlist(lambda p: p[:3])
+    if not varying:
+        pool += shortlist(lambda p: (p[0], p[2], p[1]))
+    return dict.fromkeys(pool)
+
+
+def layouts(project, original, minimum, maximum, step, limit):
+    """Keep several paths per station, then recheck shortlisted complete models."""
+    stations = original["stations"]
+    if len(stations) < 3:
+        raise ValueError("중간 교각이 없는 단경간 교량입니다.")
+    mean = (stations[-1] - stations[0]) / (len(stations) - 1)
+    if not minimum - 1e-8 <= mean <= maximum + 1e-8:
+        return []
+    pool = candidate_paths(project, stations, minimum, maximum, step, limit)
     baseline = conflicts(original)
     old_spans = [b-a for a, b in zip(stations, stations[1:])]
     old_cost = sum((span-mean)**2 for span in old_spans)
     valid = all(minimum-1e-8 <= span <= maximum+1e-8 for span in old_spans)
     options = []
-    for _, cost, shift, path in dict.fromkeys(pool):
+    for _, cost, shift, path in pool:
         if not shift:
             continue
         try:
@@ -125,3 +138,45 @@ def layouts(project, original, minimum, maximum, step, limit):
         if nearest not in options[:3]:
             return options[:2] + [nearest]
     return options[:3]
+
+
+def grouped_gaps(model):
+    """Span numbering changes, so compare gaps per member group and target."""
+    groups = {}
+    for (part, target), gap in conflicts(model).items():
+        groups.setdefault((part[1], target), []).append(gap)
+    return {key: sorted(gaps) for key, gaps in groups.items()}
+
+
+def span_options(project, original, minimum, maximum, step, limit, low, high):
+    start, end = original["stations"][0], original["stations"][-1]
+    baseline = grouped_gaps(original)
+    options = []
+    for count in range(low, high + 1):
+        mean = (end - start) / count
+        if count == len(original["stations"]) - 1 or not minimum-1e-8 <= mean <= maximum+1e-8:
+            continue
+        # Preserve exact endpoints, including for fractional station intervals.
+        seed = [start, *(start + mean*i for i in range(1, count)), end]
+        paths = candidate_paths(project, seed, minimum, maximum, step, limit, varying=True)
+        best = None
+        for _, cost, _, path in paths:
+            try:
+                model = generate(dict(project, spans=[], support_stations=list(path)))
+            except ValueError:
+                continue
+            gaps = grouped_gaps(model)
+            if any(key not in baseline or len(values) > len(baseline[key]) or
+                   any(a < b for a, b in zip(values, baseline[key]))
+                   for key, values in gaps.items()):
+                continue
+            option = {"stations": path, "remaining": len(model["findings"]),
+                      "spread": (cost/count)**.5, "count": count,
+                      "spans": [b-a for a, b in zip(path, path[1:])]}
+            if best is None or (option["remaining"], option["spread"]) < (best["remaining"], best["spread"]):
+                best = option
+            if not option["remaining"]:
+                break
+        if best:
+            options.append(best)
+    return sorted(options, key=lambda o: (o["remaining"], o["count"]))[:3]
